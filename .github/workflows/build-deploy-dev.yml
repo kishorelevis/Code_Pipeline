@@ -1,0 +1,163 @@
+name: build-and-deploy-development
+
+on:
+  push:
+    branches:
+      - feature/mktg # Equivalent to CircleCI tag filter: /^dev.*/ (branches ignored)
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  send-release-notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Load Slack template
+        id: template
+        run: |
+          MY_XXX_TEMPLATE_XXXXXX=$(jq -c --arg ch "xxx-mktg-dev-deployment" '.always + {channel: $ch}' ./scripts/slack_template/templates.json)
+          echo "$MY_XXX_TEMPLATE_XXXXXX"
+          echo "payload<<EOF" >> $GITHUB_OUTPUT
+          echo "$MY_XXX_TEMPLATE_XXXXXX" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Slack notify (Start)
+        uses: slackapi/slack-github-action@v2.0.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }} # TODO: Verify exact secret name from CircleCI context 'mktg-slack-secrets'
+          payload: ${{ steps.template.outputs.payload }}
+
+  build-development:
+    runs-on: ubuntu-latest
+    env:
+      ENVIRONMENT_DEPLOY: 'AVENGERS'
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4.1.0
+        with:
+          node-version: '24.22.3'
+
+      - name: Install dependencies
+        run: |
+          yarn install
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4.0.2
+        with:
+          role-to-assume: ${{ secrets.STG_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_AWS_DEFAULT_REGION }}
+
+      - name: Get data from SSM parameters store, setup environments and next.config.js file
+        run: |
+          sh scripts/setup_environment.sh $ENVIRONMENT_DEPLOY 2>&1 >/dev/null
+
+      - name: Build application
+        run: |
+          yarn build
+
+      - name: Persist workspace
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: workspace-development
+          path: .
+          include-hidden-files: true
+
+  deploy-development:
+    needs: build-development
+    runs-on: ubuntu-latest
+    env:
+      S3_BUCKET_NAME: 'AVENGERS-s3-for-distribution-bucket'
+      FILE_ZIP_NAME: 'AVENGERS-WEWEWE-app'
+      ENVIRONMENT_DEPLOY: 'AVENGERS'
+    steps:
+      - name: Attach workspace
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: workspace-development
+          path: .
+
+      - name: Set Appspec file
+        run: |
+          mv  -v appspec_development.yml appspec.yml
+
+      - name: Create deployment archive
+        run: |
+          sh scripts/copy_files.sh $ENVIRONMENT_DEPLOY
+          cd WEWEWE-app
+          zip -r ../$FILE_ZIP_NAME.zip .
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4.0.2
+        with:
+          role-to-assume: ${{ secrets.STG_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_AWS_DEFAULT_REGION }}
+
+      - name: Get deployment ID
+        # TODO: Replace with exact AWS CLI command matching custom orb 'XXX-aws-XXXX-deploy/get_deployment_id'
+        run: |
+          aws deploy list-deployments \
+            --application-name AVENGERS-code-XXXXXX-application \
+            --deployment-group-name AVENGERS-code-XXXXXX-deployment-group-for-XX
+
+      - name: Update file zip into S3
+        run: |
+          aws s3 cp $FILE_ZIP_NAME.zip s3://$S3_BUCKET_NAME
+
+      - name: Get deployment status
+        # TODO: Replace with exact polling/wait logic matching custom orb 'WEWEWE-aws-code-XXXXXX/get_deployment_status'
+        # Original parameters: application_name: AVENGERS-code-XXXXXX-application, deployment_group_name: AVENGERS-code-XXXXXX-deployment-group-for-XX, deployment_start_timeout: 600, deployment_completion_timeout: 3600
+        run: |
+          echo "TODO: Implement status check for AVENGERS-code-XXXXXX-application / AVENGERS-code-XXXXXX-deployment-group-for-XX (start_timeout: 600, completion_timeout: 3600)"
+
+  send-release-notify-pass:
+    needs: deploy-development
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Load Slack pass template
+        id: template
+        run: |
+          MY_XXXX_TEMPLATE_XXXX=$(jq -c --arg ch "xxx-mktg-dev-deployment" '.pass + {channel: $ch}' ./scripts/slack_template/templates.json)
+          echo "$MY_XXXX_TEMPLATE_XXXX"
+          echo "payload<<EOF" >> $GITHUB_OUTPUT
+          echo "$MY_XXXX_TEMPLATE_XXXX" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Slack notify (Pass)
+        uses: slackapi/slack-github-action@v2.0.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }} # TODO: Verify exact secret name from CircleCI context 'mktg-slack-secrets'
+          payload: ${{ steps.template.outputs.payload }}
+
+  send-release-notify-fail:
+    needs: deploy-development
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Load Slack fail template
+        id: template
+        run: |
+          MY_XXX_TEMPLATE_XXXX=$(jq -c --arg ch "xxx-mktg-dev-deployment" '.fail + {channel: $ch}' ./scripts/slack_template/templates.json)
+          echo "$MY_XXX_TEMPLATE_XXXX"
+          echo "payload<<EOF" >> $GITHUB_OUTPUT
+          echo "$MY_XXX_TEMPLATE_XXXX" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Slack notify (Fail)
+        uses: slackapi/slack-github-action@v2.0.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }} # TODO: Verify exact secret name from CircleCI context 'mktg-slack-secrets'
+          payload: ${{ steps.template.outputs.payload }}
+
