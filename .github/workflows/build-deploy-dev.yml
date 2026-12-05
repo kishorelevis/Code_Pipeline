@@ -50,8 +50,8 @@ jobs:
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4.0.2
         with:
-          role-to-assume: ${{ secrets.STG_AWS_ROLE_ARN }}
-          aws-region: ${{ vars.STAGING_AWS_DEFAULT_REGION }}
+          role-to-assume: ${{ secrets.STG_GHA_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_GHA_AWS_DEFAULT_REGION }}
 
       - name: Get data from SSM parameters store, setup environments and next.config.js file
         run: |
@@ -95,8 +95,8 @@ jobs:
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4.0.2
         with:
-          role-to-assume: ${{ secrets.STG_AWS_ROLE_ARN }}
-          aws-region: ${{ vars.STAGING_AWS_DEFAULT_REGION }}
+          role-to-assume: ${{ secrets.STG_GHA_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_GHA_AWS_DEFAULT_REGION }}
 
       - name: Get deployment ID
         # TODO: Replace with exact AWS CLI command matching custom orb 'XXX-aws-XXXX-deploy/get_deployment_id'
